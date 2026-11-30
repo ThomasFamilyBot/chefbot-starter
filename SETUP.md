@@ -78,7 +78,7 @@ Set `setup_done: true` in `data/site.yaml`, commit, push. Then list the add-ons 
 
 ## Part 2: add-ons (each optional)
 
-All three need Google connectors turned on in Claude (claude.ai → Settings → Connectors): **Google Drive** for A, B and C, and **Gmail** for C. If a connector is missing, tell them which one to connect and wait. Every Google step is done signed in as `google_account`; say so each time.
+All of them need Google connectors turned on in Claude (claude.ai → Settings → Connectors): **Google Drive** for A, B and C, and **Gmail** for C. If a connector is missing, tell them which one to connect and wait. Every Google step is done signed in as `google_account`; say so each time.
 
 ### A. Google Doc copies of every recipe (5 minutes)
 
@@ -86,7 +86,19 @@ Each recipe also gets a clean, printable Google Doc. The household can edit the 
 
 1. Ask what the Drive folder should be called (default "Recipes"). Create it with the Drive connector if it can create folders; otherwise ask them to make it at drive.google.com (New → New folder), open it, and paste the address from the browser. The folder id is the last part of that address.
 2. Write it to `google.docs_folder` in `data/site.yaml` as `{name: <name>, id: <id>}`.
-3. Export one recipe with the `drive-export` skill, give them the Doc link, and ask if it looks right. Then offer to export the rest.
+3. Export one recipe with the `drive-export` skill, give them the Doc link, and ask if it looks right. Then offer to export the rest. With more than a handful of recipes, offer A2 first: it makes the rest one command.
+
+### A2. Docs that keep themselves up to date (5 minutes, after A)
+
+Without it, every recipe change means re-making its Doc through the chat, one at a time, with a new link each time. With it, one command (`python3 scripts/push_docs.py --stale`) rewrites every out-of-date Doc in place: same links, nothing trashed, and Docs someone edited by hand are left alone. It matters most for changes that touch many recipes. Walk them through `docs/DOCS_API.md`:
+
+1. **Where Claude runs.** On their own computer (Claude desktop app or Claude Code there): nothing extra. In the cloud (Claude Code on the web): also do "Claude in the cloud" in `docs/DOCS_API.md` (two hosts on the network allowlist, and the secret as an environment variable).
+2. **The script.** They open script.new, signed in as `google_account`, name it "ChefBot Docs". Show them the **full contents of `docs/docs-apps-script.gs` in a code block** to copy and paste; they cannot open the repository's files themselves. Before they deploy, have them check the function menu next to Run and Debug lists `doPost`; if it says `myFunction`, the paste was not saved.
+3. **Drive API and deploy.** Services → + → Drive API → Add. Then Deploy → New deployment → gear → Web app; Execute as **Me**; Who has access **Anyone**; Deploy. On "Google hasn't verified this app" they choose **Advanced → Go to ChefBot Docs**: it is their own script. They paste you the Web app URL.
+4. **Check it.** Put the URL in `docs_api` in `data/site.yaml`. A plain fetch of the URL should return `{"ok":true,"service":"chefbot-docs"}`. "Script function not found" means the deployed version has no ChefBot code: wait a few minutes first (a new version is not live straight away), then have them save, and redeploy as a new version (Deploy → Manage deployments → pencil → Version: New version). Don't test with `curl -X POST -L`: Apps Script's redirect breaks it and shows a Drive "Page Not Found".
+5. **Set up and test.** `python3 scripts/push_docs.py --setup`, then `python3 scripts/push_docs.py <one slug>`; give them that Doc's link and ask if it looks right. Then `python3 scripts/push_docs.py --stale`, and commit `docs/DOC_SYNC.json` and `data/site.yaml`.
+
+Explain once: the web-app address is reachable by anyone, but it does nothing without the secret, which lives only where Claude runs (never in the repository), and it only touches Google Docs inside the recipe folders.
 
 ### B. Shared shopping lists (10 minutes)
 
@@ -102,17 +114,15 @@ Tell them once: the web-app address is part of the public site, so someone who w
 
 ### C. Recipe inbox for friends (15 minutes)
 
-Friends email a recipe link or drop a photo in a shared folder; on a schedule you turn each into a recipe and reply with the links.
+Friends email a recipe link, typed recipe or photos; a small script in their Gmail acknowledges it and starts you, and you turn each into a recipe and reply with a question or the links.
 
-1. **Drive folder.** Create a folder "Chef Inbox" with a sub-folder "Processed" (connector, or they create both and paste the addresses). Record `google.inbox_folder_id`, `google.inbox_processed_folder_id` and `inbox_folder_url`. They share the Chef Inbox folder with the friends who will send recipes, as **Editor** so friends can add files (Share → add people; or "Anyone with the link → Editor" if they accept that anyone holding the link can add files).
-2. **Email address.** Ask which they prefer:
-   - *A dedicated address* (recommended; it will be printed on the public site): they create a new free Gmail account for recipes, then in that account: gear → See all settings → **Forwarding and POP/IMAP** → Add a forwarding address → their main address → confirm with the code Google sends → choose "Forward a copy of incoming mail".
-   - *No new account*: use their main address with `+recipes` before the @ (`name+recipes@gmail.com`). It works immediately but shows their real address on the public site.
-   Put the address in `submission_email`. That turns on the site's **Send a recipe** page.
-3. **Labels.** With the Gmail connector create the labels `Chef/Done` and `Chef/Waiting`; record their ids in `google.gmail_label_done_id` and `google.gmail_label_waiting_id`.
-4. **Summary address.** Ask where the after-run summary should go (default `google_account`); put it in `summary_email`.
-5. Build, commit, push. Send a test: ask them to email a recipe link to the new address, then run the `inbox-processing` skill once while they watch.
-6. **Schedule.** Offer a daily run. If you have a tool for scheduled tasks, create one that starts a fresh session on this repository each day with the prompt "Process the recipe inbox: follow .claude/skills/inbox-processing/SKILL.md", with the Gmail and Google Drive connectors attached, at a time they choose. Otherwise tell them how to create it in Claude Code on the web (scheduled tasks / routines) with that prompt. Without a schedule, "process the recipe inbox" on request still works.
+1. **Email address.** Ask which they prefer:
+   - *A dedicated address* (recommended; it will be printed on the public site): a new free Gmail account for recipes, or a `+recipes` variant of an account they already use only for bots.
+   - *No new account*: their main address with `+recipes` before the @ (`name+recipes@gmail.com`). It works immediately but shows their real address on the public site, and the inbox replies come from that account.
+2. **The inbox script.** Walk them through `docs/INBOX_API.md` step 1, signed in to Google as the account that receives that address. Put the web app URL in `inbox_api` and run `python3 scripts/inbox.py --setup --address <address>`.
+3. **The scheduled task.** Create a task named "ChefBot inbox" with no schedule (it is started by the script), a fresh session on this repository each time, the model of the current session, and the prompt "Process the recipe inbox: follow .claude/skills/inbox-processing/SKILL.md. The payload is only a nudge; the work is in ChefBot/Todo." Then walk them through `docs/INBOX_API.md` step 2 (API trigger and token into the script's properties).
+4. **Summary address.** Ask where the after-run summary should go (default `google_account`); put it in `summary_email` and run `python3 scripts/inbox.py config --address <address>`.
+5. **Test.** Send a test email to the address and watch it through: acknowledgement, a question, an answer, the "done" email. Then put the address in `submission_email` (that turns on the site's **Send a recipe** page), build, commit, push.
 
 ### D. Small extras (mention, don't push)
 
