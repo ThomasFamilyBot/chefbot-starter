@@ -234,7 +234,34 @@
     });
   }
 
-  function recipePage() { updateNav(); }
+  function recipePage() { updateNav(); strikeRows(); }
+
+  /* ---------- recipe page: tap an ingredient row to strike it through, tap again to undo ----------
+     A place-keeper while gathering, not a checklist: no boxes. Kept on this phone for 12 hours after
+     the last tap (pages reload when you switch apps mid-cook); never printed. */
+  function strikeRows() {
+    const art = document.querySelector('article.recipe'), tb = document.querySelector('table.ingredients tbody');
+    if (!art || !tb) return;
+    const key = 'chef.struck.' + art.dataset.slug, TTL = 12 * 3600 * 1000;
+    const rows = [...tb.rows], bar = document.getElementById('struck-bar');
+    const id = (tr, i) => i + '|' + (tr.querySelector('td.item')?.textContent || '').trim();
+    let saved = {};
+    try { const v = JSON.parse(localStorage.getItem(key) || 'null'); if (v && Date.now() - v.t < TTL) saved = v.on || {}; else localStorage.removeItem(key); } catch {}
+    rows.forEach((tr, i) => { if (saved[id(tr, i)]) tr.classList.add('struck'); });
+    const save = () => {
+      const on = {}; rows.forEach((tr, i) => { if (tr.classList.contains('struck')) on[id(tr, i)] = 1; });
+      const any = Object.keys(on).length;
+      try { if (any) localStorage.setItem(key, JSON.stringify({ t: Date.now(), on })); else localStorage.removeItem(key); } catch {}
+      if (bar) bar.hidden = !any;
+    };
+    tb.addEventListener('click', e => {
+      if (e.target.closest('button, a')) return;       // the item's photo/notes card opens instead
+      const tr = e.target.closest('tr'); if (!tr) return;
+      tr.classList.toggle('struck'); save();
+    });
+    if (bar) bar.querySelector('button').addEventListener('click', () => { rows.forEach(tr => tr.classList.remove('struck')); save(); });
+    save();
+  }
 
   /* ---------- share links ---------- */
   function parseHash() {
@@ -268,6 +295,10 @@
   }
   function menusPage() {
     updateNav();
+    // menus whose date has passed start collapsed (checked on the phone, so no rebuild is needed when a date passes)
+    const d = new Date(), today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    document.querySelectorAll('details.menu-fold').forEach(f => { if (f.dataset.date && f.dataset.date < today) f.open = false; });
+    if (location.hash) { const t = document.querySelector(location.hash + ' details.menu-fold'); if (t) { t.open = true; const p = t.closest('details.past'); if (p) p.open = true; } }
     document.querySelectorAll('button.add-menu').forEach(b => b.addEventListener('click', () => addMenu(b.dataset.menu, true).then(() => { b.textContent = `✓ Added to ${listName()}'s list`; b.classList.add('on'); })));
   }
 
